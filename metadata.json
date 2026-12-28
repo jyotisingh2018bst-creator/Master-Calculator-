@@ -1,0 +1,6 @@
+{
+  "name": "Master Calculator",
+  "description": "A secure calculator photo and video vault with cloud backup and AES-256 encryption.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

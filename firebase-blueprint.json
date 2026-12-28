@@ -1,0 +1,49 @@
+{
+  "entities": {
+    "VaultSettings": {
+      "name": "VaultSettings",
+      "fields": {
+        "pinHash": "string",
+        "salt": "string",
+        "recoveryKeyHash": "string",
+        "autoLockMinutes": "number",
+        "calculatorEnabled": "boolean",
+        "updatedAt": "timestamp"
+      }
+    },
+    "PhotoItem": {
+      "name": "PhotoItem",
+      "fields": {
+        "id": "string",
+        "name": "string",
+        "albumId": "string",
+        "storagePath": "string",
+        "size": "number",
+        "mimeType": "string",
+        "createdAt": "timestamp"
+      }
+    },
+    "VideoItem": {
+      "name": "VideoItem",
+      "fields": {
+        "id": "string",
+        "name": "string",
+        "albumId": "string",
+        "storagePath": "string",
+        "size": "number",
+        "mimeType": "string",
+        "duration": "number",
+        "createdAt": "timestamp"
+      }
+    },
+    "Album": {
+      "name": "Album",
+      "fields": {
+        "id": "string",
+        "name": "string",
+        "coverPhotoId": "string",
+        "createdAt": "timestamp"
+      }
+    }
+  }
+}
