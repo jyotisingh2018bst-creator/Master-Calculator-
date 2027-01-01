@@ -8,9 +8,9 @@ Long-press **=** (or use menu → Private space) to start. For the first run, co
 
 1. Create or select a Firebase project. Register an Android app with package `com.aistudio.calculatorvault.xyznmq`.
 2. Add the SHA-1 and SHA-256 of the **actual APK signing certificate** (see the fingerprint list supplied with your APK). Do not add another app's signing fingerprint.
-3. Enable Google under Authentication → Sign-in method. Set support email. Create a default Firestore database and Cloud Storage bucket. Storage may require billing; review costs and enable billing yourself if appropriate.
+3. Enable Google under Authentication → Sign-in method. Set support email. Create a default Firestore database. This build defaults to encrypted Firestore chunks on the Spark plan; Cloud Storage is optional (requires billing) and can be selected by adding "use_cloud_storage": true at the top level of the imported JSON after provisioning the bucket and rules. Free database quotas limit the total photo/video capacity.
 4. Add the supplied Firestore/Storage rules using the console or Firebase CLI. Rules here intentionally cover only this app's v2 path; if using an existing shared project, merge the specific matches into existing rules instead of replacing them.
-5. Download a new `google-services.json` with web OAuth client and bucket configured. Long press **=**, select Import google-services.json. Alternatively place the file under `app/src/main/assets/google-services.json` (not committed) before building, for seamless startup/restore.
+5. Download a new `google-services.json` with web OAuth client configured. Long press **=**, select Import google-services.json. Alternatively place the file under `app/src/main/assets/google-services.json` (not committed) before building, for seamless startup/restore.
 6. Sign in on the app, create the password, record recovery key, import a non-sensitive sample image, confirm backed-up status, then test with another device or reinstall. Reimport the SAME Firebase config and sign in with the SAME Google account + password.
 7. Verify cross-account isolation using separate Google accounts. Only manually remove originals once backup and restore have been verified.
 

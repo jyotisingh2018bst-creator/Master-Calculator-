@@ -30,20 +30,58 @@ final class CloudVault {
   if(oauth!=null)for(int i=0;i<oauth.length();i++){JSONObject o=oauth.getJSONObject(i); if(o.optInt("client_type")==3)id=o.getString("client_id");}
   if(id==null||id.isEmpty())throw new IllegalArgumentException("Enable Google sign-in, add signing SHA fingerprints and download a fresh google-services.json.");
   webClientId=id;
-  FirebaseOptions options=new FirebaseOptions.Builder().setApplicationId(client.getJSONObject("client_info").getString("mobilesdk_app_id")).setApiKey(client.getJSONArray("api_key").getJSONObject(0).getString("current_key")).setProjectId(project.getString("project_id")).setGcmSenderId(project.getString("project_number")).setStorageBucket(project.getString("storage_bucket")).build();
+  String bucket=project.optString("storage_bucket","");
+  FirebaseOptions.Builder builder=new FirebaseOptions.Builder().setApplicationId(client.getJSONObject("client_info").getString("mobilesdk_app_id")).setApiKey(client.getJSONArray("api_key").getJSONObject(0).getString("current_key")).setProjectId(project.getString("project_id")).setGcmSenderId(project.getString("project_number"));
+  if(!bucket.isEmpty())builder.setStorageBucket(bucket);
+  FirebaseOptions options=builder.build();
   FirebaseApp app;
   try{app=FirebaseApp.getInstance();if(!app.getOptions().getApplicationId().equals(options.getApplicationId()))throw new IllegalStateException("Restart the app after changing Firebase project.");}
   catch(IllegalStateException e){if(!FirebaseApp.getApps(context).isEmpty())throw e;app=FirebaseApp.initializeApp(context,options);}
   auth=FirebaseAuth.getInstance(app);db=FirebaseFirestore.getInstance(app);
   db.setFirestoreSettings(new FirebaseFirestoreSettings.Builder().setPersistenceEnabled(false).build());
-  storage=FirebaseStorage.getInstance(app);storage.setMaxUploadRetryTimeMillis(90_000);storage.setMaxDownloadRetryTimeMillis(90_000);
+  storage=bucket.isEmpty()||!root.optBoolean("use_cloud_storage",false)?null:FirebaseStorage.getInstance(app);if(storage!=null){storage.setMaxUploadRetryTimeMillis(90_000);storage.setMaxDownloadRetryTimeMillis(90_000);}
  }
  String uid(){FirebaseUser u=auth.getCurrentUser();if(u==null)throw new IllegalStateException("Sign in first");return u.getUid();}
  String aad(String id){return "master-calculator:v2:"+uid()+":"+id;}
  DocumentReference settings(){return db.collection("users").document(uid()).collection("privateVault").document("v2");}
  CollectionReference files(){return settings().collection("files");}
  CollectionReference albums(){return settings().collection("albums");}
- StorageReference storageFile(String id){return storage.getReference().child("vaultV2").child(uid()).child(id);}
+ StorageReference storageFile(String id){if(storage==null)throw new IllegalStateException("Cloud Storage is not enabled.");return storage.getReference().child("vaultV2").child(uid()).child(id);}
+ static final int CHUNK=512*1024;
+ String backend(){return storage==null?"firestore":"storage";}
+ static int chunkCount(int size){return (size+CHUNK-1)/CHUNK;}
+ private String chunkId(int x){return String.format(Locale.US,"%04d",x);}
+ void uploadChunks(DocumentReference doc,byte[] encrypted,java.util.function.IntConsumer progress)throws Exception{
+  int count=chunkCount(encrypted.length);
+  for(int i=0;i<count;){
+   WriteBatch batch=db.batch();
+   int end=Math.min(i+8,count);
+   for(;i<end;i++){
+    byte[] b=Arrays.copyOfRange(encrypted,i*CHUNK,Math.min(encrypted.length,(i+1)*CHUNK));
+    batch.set(doc.collection("payload").document(chunkId(i)),map("data",Blob.fromBytes(b)));
+   }
+   waitFor(batch.commit());progress.accept(100*i/count);
+  }
+ }
+ byte[] downloadChunks(String id,int count,int size)throws Exception{
+  if(count<1||count>49||size<28||size>MAX_FILE+28||chunkCount(size)!=count)throw new IOException("Invalid backup size.");
+  byte[] cipher=new byte[size];DocumentReference doc=files().document(id);
+  for(int start=0;start<count;start+=8){
+   ArrayList<Task<DocumentSnapshot>> tasks=new ArrayList<>();
+   for(int j=start;j<Math.min(start+8,count);j++)tasks.add(doc.collection("payload").document(chunkId(j)).get(Source.SERVER));
+   for(int j=0;j<tasks.size();j++){
+    DocumentSnapshot snap=waitFor(tasks.get(j));Blob blob=snap.getBlob("data");
+    if(blob==null)throw new IOException("Backup incomplete.");
+    byte[] b=blob.toBytes();int offset=(start+j)*CHUNK,expected=Math.min(CHUNK,size-offset);
+    if(b.length!=expected)throw new IOException("Invalid encrypted chunk.");
+    System.arraycopy(b,0,cipher,offset,b.length);
+   }
+  }return cipher;
+ }
+ void removeChunks(DocumentReference doc)throws Exception{
+  List<DocumentSnapshot> docs=waitFor(doc.collection("payload").get(Source.SERVER)).getDocuments();
+  for(int i=0;i<docs.size();i+=100){WriteBatch batch=db.batch();for(int j=i;j<Math.min(i+100,docs.size());j++)batch.delete(docs.get(j).getReference());waitFor(batch.commit());}
+ }
  static <T> T waitFor(Task<T> t)throws Exception{return Tasks.await(t,3,TimeUnit.MINUTES);}
  DocumentSnapshot loadSettings()throws Exception{return waitFor(settings().get(Source.SERVER));}
  void create(Map<String,Object> values)throws Exception{

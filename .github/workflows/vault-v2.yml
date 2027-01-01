@@ -17,8 +17,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Install Android platform
-        run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;34.0.0'
       - name: Verify calculator and encryption
         working-directory: vault-v2
         run: bash tests/run.sh

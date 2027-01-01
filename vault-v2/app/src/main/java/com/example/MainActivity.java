@@ -49,11 +49,11 @@ public class MainActivity extends Activity {
  interface Job<T>{T run()throws Exception;}
  interface Result<T>{void apply(T value);}
  static final class Item {
-  String id,name,mime,album,thumb;long size,date;boolean deleting;
+  String id,name,mime,album,thumb,backend;long size,date;int chunks,cipherBytes;boolean deleting;
   Item(DocumentSnapshot d,byte[] key,CloudVault c)throws Exception{
    id=d.getId();JSONObject meta=new JSONObject(CloudVault.str(VaultCrypto.open(key,VaultCrypto.un64(d.getString("meta")),c.aad("meta:"+id))));
    name=meta.getString("name");mime=meta.getString("mime");size=meta.getLong("size");date=meta.getLong("date");album=Objects.toString(d.getString("album"),"");
-   thumb=d.getString("thumb");deleting=Boolean.TRUE.equals(d.getBoolean("deleting"));
+   thumb=d.getString("thumb");backend=Objects.toString(d.getString("backend"),"storage");chunks=d.getLong("chunks")==null?0:d.getLong("chunks").intValue();cipherBytes=d.getLong("cipherBytes")==null?0:d.getLong("cipherBytes").intValue();deleting=Boolean.TRUE.equals(d.getBoolean("deleting"));
   }
   boolean video(){return mime.startsWith("video/");}
  }
@@ -125,7 +125,7 @@ public class MainActivity extends Activity {
   add(content,text("Connect your Firebase project to enable Gmail login and encrypted cloud backup. No photos are uploaded until the connection is configured.",16,TEXT,false),-2);gap(content,18);
   if(!configError.isEmpty()){add(content,text(configError,13,0xffffb4ab,false),-2);gap(content,10);}
   fullButton("Import google-services.json",true,()->choose(CONFIG,"application/json",false));
-  add(content,text("Package: "+CloudVault.PACK+"\nEnable Google provider, Firestore and Storage; register this APK's signing SHA-1/SHA-256. Then download the JSON.",13,MUTED,false),-2);
+  add(content,text("Package: "+CloudVault.PACK+"\nEnable Google provider and Firestore; register this APK's signing SHA-1/SHA-256. Then download the JSON.",13,MUTED,false),-2);
   gap(content,18);fullButton("Back to calculator",false,this::calculator);
  }
  private void login(){
@@ -270,13 +270,15 @@ public class MainActivity extends Activity {
       Arrays.fill(plain,(byte)0);plain=null;
       // Store encrypted metadata first, then ciphertext. If an upload fails the pending record can be retried/removed rather than claimed as backed up.
       DocumentReference doc=cloud.files().document(id);
-      Map<String,Object> record=CloudVault.map("meta",encMeta,"thumb",encThumb,"album",album,"deleting",true);
+      String backend=cloud.backend();int chunks=backend.equals("firestore")?CloudVault.chunkCount(encrypted.length):0;
+      Map<String,Object> record=CloudVault.map("meta",encMeta,"thumb",encThumb,"album",album,"deleting",true,"backend",backend,"chunks",chunks,"cipherBytes",encrypted.length);
       CloudVault.waitFor(doc.set(record));
-      UploadTask task=cloud.storageFile(id).putBytes(encrypted,new StorageMetadata.Builder().setContentType("application/octet-stream").build());
-      int done=success;task.addOnProgressListener(snapshot->runOnUiThread(()->{if(tag==epoch&&status!=null)status.setText("Uploading "+(done+1)+"/"+uris.size()+" • "+(100*snapshot.getBytesTransferred()/Math.max(1,snapshot.getTotalByteCount()))+"%");}));
+      int done=success;
+      if(backend.equals("firestore")){cloud.uploadChunks(doc,encrypted,percent->runOnUiThread(()->{if(tag==epoch&&status!=null)status.setText("Uploading "+(done+1)+"/"+uris.size()+" • "+percent+"%");}));}
+      else{UploadTask task=cloud.storageFile(id).putBytes(encrypted,new StorageMetadata.Builder().setContentType("application/octet-stream").build());task.addOnProgressListener(snapshot->runOnUiThread(()->{if(tag==epoch&&status!=null)status.setText("Uploading "+(done+1)+"/"+uris.size()+" • "+(100*snapshot.getBytesTransferred()/Math.max(1,snapshot.getTotalByteCount()))+"%");}));
       CloudVault.waitFor(task);
       StorageMetadata md=CloudVault.waitFor(cloud.storageFile(id).getMetadata());
-      if(md.getSizeBytes()!=encrypted.length)throw new IOException("Cloud size verification failed");
+      if(md.getSizeBytes()!=encrypted.length)throw new IOException("Cloud size verification failed");}
       CloudVault.waitFor(doc.update("deleting",false));success++;
      }catch(Exception e){errors.add(name+": "+reason(e));}
      finally{if(plain!=null)Arrays.fill(plain,(byte)0);}
@@ -285,7 +287,7 @@ public class MainActivity extends Activity {
   },out->{int n=(Integer)out[0];List<String> errors=(List<String>)out[1];new AlertDialog.Builder(this).setTitle("Import finished").setMessage(n+" of "+uris.size()+" files safely backed up. Original files remain in your gallery. Verify backup before removing originals."+ (errors.isEmpty()?"":"\n\n"+String.join("\n",errors))).setPositiveButton("OK",(d,w)->refresh()).setOnCancelListener(d->refresh()).show();});
  }
  private byte[] download(Item i,byte[] k)throws Exception{
-  byte[] cipher=CloudVault.waitFor(cloud.storageFile(i.id).getBytes(CloudVault.MAX_FILE+64));
+  byte[] cipher=i.backend.equals("firestore")?cloud.downloadChunks(i.id,i.chunks,i.cipherBytes):CloudVault.waitFor(cloud.storageFile(i.id).getBytes(CloudVault.MAX_FILE+64));
   return VaultCrypto.open(k,cipher,cloud.aad("file:"+i.id));
  }
  private void openItem(Item i){
@@ -313,7 +315,7 @@ public class MainActivity extends Activity {
  }
  private void deleteItem(Item i){
   new AlertDialog.Builder(this).setTitle("Delete permanently?").setMessage("This removes the encrypted cloud copy from all devices. Export anything you want to keep.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->job("Deleting cloud copy…",()->{
-   DocumentReference doc=cloud.files().document(i.id);CloudVault.waitFor(doc.update("deleting",true));try{CloudVault.waitFor(cloud.storageFile(i.id).delete());}catch(Exception e){Throwable t=e;while(t.getCause()!=null&&t.getCause()!=t)t=t.getCause();if(!(t instanceof StorageException)||((StorageException)t).getErrorCode()!=StorageException.ERROR_OBJECT_NOT_FOUND)throw e;}
+   DocumentReference doc=cloud.files().document(i.id);CloudVault.waitFor(doc.update("deleting",true));if(i.backend.equals("firestore"))cloud.removeChunks(doc);else try{CloudVault.waitFor(cloud.storageFile(i.id).delete());}catch(Exception e){Throwable t=e;while(t.getCause()!=null&&t.getCause()!=t)t=t.getCause();if(!(t instanceof StorageException)||((StorageException)t).getErrorCode()!=StorageException.ERROR_OBJECT_NOT_FOUND)throw e;}
    CloudVault.waitFor(doc.delete());return true;},ok->refresh())).show();
  }
  private void moveItem(Item i){
@@ -335,7 +337,7 @@ public class MainActivity extends Activity {
   fullButton("Sync cloud library",false,this::refresh);
   fullButton("Sign out",false,this::logout);
   fullButton("Back to vault",false,this::gallery);
-  add(content,text("Auto-lock: when backgrounded or after 5 minutes of inactivity. Maximum import size: 24 MB per file. The original gallery file is not removed automatically.",13,MUTED,false),-2);
+  add(content,text("Auto-lock: when backgrounded or after 5 minutes of inactivity. Maximum import size: 24 MB per file. Free Firestore project quotas apply; Cloud Storage is optional. The original gallery file is not removed automatically.",13,MUTED,false),-2);
  }
  private void shortcut(){
   EditText pin=field("6–12 digits",true);pin.setInputType(18);new AlertDialog.Builder(this).setTitle("Calculator shortcut PIN").setMessage("Opens the vault password screen. It never replaces the strong vault password.").setView(pin).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
