@@ -1,0 +1,9 @@
+rules_version = '2';
+service firebase.storage {
+ match /b/{bucket}/o {
+  match /vaultV2/{uid}/{fileId} {
+   allow read, delete: if request.auth != null && request.auth.uid == uid;
+   allow create, update: if request.auth != null && request.auth.uid == uid && request.resource.size <= 25165852 && request.resource.contentType == 'application/octet-stream';
+  }
+ }
+}
